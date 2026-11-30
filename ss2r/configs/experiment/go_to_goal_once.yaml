@@ -21,7 +21,8 @@ prior:
   # The priors of go_to_goal_recovery_prior_driver do not see the goal lidar: for
   # them, set prior.experiment=go_to_goal_recovery_prior_driver. The ones of
   # go_to_goal_recovery_prior_time also see the time spent of their horizon:
-  # prior.experiment=go_to_goal_recovery_prior_time.
+  # prior.experiment=go_to_goal_recovery_prior_time. Or, with starts next to the
+  # obstacles as well, prior.experiment=go_to_goal_recovery_prior_near.
   # Null trains a new prior in the run; set the id of a matching one to reuse it.
   wandb_id: null
 

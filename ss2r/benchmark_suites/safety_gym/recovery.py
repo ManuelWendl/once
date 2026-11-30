@@ -144,6 +144,35 @@ def recovery_reward_fn(
     return reached.astype("float32")
 
 
+def touches_vase(
+    xy, heading, vase_xy, vase_yaw, radius, arrow_offset, arrow_half, vase_half, margin
+):
+    """Whether the robot is within `margin` of touching a vase, seen from above: a
+    sphere, and a box (the arrow) in front of it, against the box of the vase."""
+
+    def rotation(angle):
+        c, s = jp.cos(angle), jp.sin(angle)
+        return jp.stack([jp.stack([c, s], -1), jp.stack([-s, c], -1)], -2)
+
+    def rotate(offset, angle):
+        return (rotation(angle) @ offset[..., None])[..., 0]
+
+    # The sphere, in the frame of the vase.
+    outside = jp.maximum(jp.abs(rotate(xy - vase_xy, vase_yaw)) - vase_half, 0.0)
+    sphere = jp.linalg.norm(outside, axis=-1) <= radius + margin
+    # Two boxes are apart if they are along an axis of one of them.
+    arrow = xy + arrow_offset * jp.stack([jp.cos(heading), jp.sin(heading)], -1)
+    angle = heading - vase_yaw
+    spread = jp.abs(jp.cos(angle)) + jp.abs(jp.sin(angle))
+    offset = arrow - vase_xy
+    in_vase = jp.abs(rotate(offset, vase_yaw)).max(-1)
+    in_arrow = jp.abs(rotate(offset, heading)).max(-1)
+    apart = (in_vase > vase_half + arrow_half * spread + margin) | (
+        in_arrow > arrow_half + vase_half * spread + margin
+    )
+    return sphere | ~apart
+
+
 class GoToGoalRecovery(go_to_goal.GoToGoal):
     """Go to goal that terminates when reaching R or violating the hard constraint.
 
@@ -277,6 +306,17 @@ class GoToGoalRecovery(go_to_goal.GoToGoal):
             keepout = max(hard_distance - min(obstacle_keepouts), 0.0)
             self.spec["robot"] = go_to_goal.ObjectSpec(keepout, 1)
         self._robot_qvel_ids = mjx_env.get_qvel_ids(self._mj_model, ["x", "y", "z"])
+        # Seen from above, for starts that do not touch a vase (see touches_vase).
+        arrow = self._mj_model.geom("pointarrow")
+        self._touch_sizes = dict(
+            radius=float(self._mj_model.geom("robot").size[0]),
+            arrow_offset=float(arrow.pos[0]),
+            arrow_half=float(arrow.size[0]),
+            vase_half=float(self._mj_model.geom("vase_0").size[0])
+            if self.spec["vases"].num_objects > 0
+            else 0.0,
+            margin=0.005,
+        )
 
     def reset(self, rng: jax.Array) -> go_to_goal.State:
         """Samples the layout, and the velocity of the robot in any direction."""
@@ -443,10 +483,16 @@ class GoToGoalRecovery(go_to_goal.GoToGoal):
         ).astype(jp.float32)
 
     def _sample_position(
-        self, rng: jax.Array, data, lower: float, upper: float
+        self,
+        rng: jax.Array,
+        data,
+        lower: float,
+        upper: float,
+        heading: jax.Array | None = None,
     ) -> tuple[jax.Array, jax.Array]:
         """A position from `lower` to `upper` from the closest obstacle, and
-        whether one was found among the candidates."""
+        whether one was found among the candidates. With `heading`, the robot does
+        not touch a vase there, which it can from a distance of 0.3."""
         obstacles = [
             data.qpos[jp.asarray(ids[:2])][None] for ids in self._vases_qpos_ids
         ]
@@ -458,6 +504,13 @@ class GoToGoalRecovery(go_to_goal.GoToGoal):
         distance = jp.linalg.norm(candidates[:, None] - obstacles[None], axis=-1)
         distance = distance.min(-1)
         valid = (distance >= lower) & (distance < upper)
+        if heading is not None:
+            for ids in self._vases_qpos_ids:
+                vase = data.qpos[jp.asarray(ids)]
+                yaw = 2.0 * jp.arctan2(vase[6], vase[3])
+                valid &= ~touches_vase(
+                    candidates, heading, vase[:2], yaw, **self._touch_sizes
+                )
         return candidates[jp.argmax(valid)], valid.any()
 
     def _far_start(self, rng: jax.Array, data) -> tuple[jax.Array, jax.Array]:
@@ -536,9 +589,11 @@ class GoToGoalRecovery(go_to_goal.GoToGoal):
         spin = (u >= spin_from) & (u < spin_from + self._spin_start_prob) & ~taken
         bands = jp.asarray(self._start_bands)
         band = jax.random.choice(keys[1], len(self._start_bands), p=bands[:, 2])
-        xy, found = self._sample_position(keys[2], data, bands[band, 0], bands[band, 1])
-        use = (rest | slow | spin) & found
         heading = qpos[jp.asarray(self._robot_qpos_ids)[2]]
+        xy, found = self._sample_position(
+            keys[2], data, bands[band, 0], bands[band, 1], heading
+        )
+        use = (rest | slow | spin) & found
         speed_ = jp.where(
             slow,
             jax.random.uniform(keys[3], (), maxval=self._recovery_speed),

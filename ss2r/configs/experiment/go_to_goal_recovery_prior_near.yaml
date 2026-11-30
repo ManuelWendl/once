@@ -1,0 +1,19 @@
+# @package _global_
+# As go_to_goal_recovery_prior_time, with starts next to the obstacles: 0.205 to 0.31 m
+# from one (a hazard has a radius of 0.2, starts do not touch the vase). Online, 23 of
+# 24 crashes with iqt6zpcc (time, threshold 0.97) started their last control step
+# 0.2-0.25 m from an obstacle, creeping at 0.2 m/s: the priors before only start from
+# 0.3 m, and their Q_R is 0.997 (median) for the actions the filter passes there, after
+# which the backup recovers in 67%. A higher threshold does not tell them apart (0.95:
+# 80-94 crashes by 322k steps, 0.97: 69-96). Run ONCE with
+# prior.experiment=go_to_goal_recovery_prior_near.
+defaults:
+  - go_to_goal_recovery_prior_time
+  - _self_
+
+environment:
+  task_params:
+    # (lower, upper, weight): 30% of the starts at rest, slow or turning in place (20%
+    # of all episodes) next to an obstacle. Half of them begin with an adversary or a
+    # driver in control, whose actions into the obstacle Q_R learns.
+    start_bands: [[0.205, 0.31, 0.3], [0.31, 0.8, 0.35], [0.5, 2.2, 0.2], [2.0, 2.49, 0.15]]

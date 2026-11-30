@@ -17,17 +17,21 @@ for 10 control steps (as an exploring one). Per prior and driver:
 - for priors that see the goal lidar: how much Q_R moves with it alone.
 
 Then, from rest just outside R (0.31 to 0.5 m from an obstacle), how often the
-backup recovers and how often it stands still, which locks up the filter.
+backup recovers and how often it stands still, which locks up the filter. And next
+to the obstacles (0.205 to 0.3 m, at rest or slow, with a random action), how many
+actions the filter passes and how often the backup recovers after them: almost all
+crashes of ONCE with the priors up to go_to_goal_recovery_prior_time are there.
 
 A good prior has few violations and no steps stuck, gives actions into an
 obstacle a Q_R well below the threshold, its Q_R above the threshold means a
-recovery, and it never stands still outside R. Priors with and without the goal
-lidar (go_to_goal_recovery_prior_driver) and the time spent of their horizon
-(go_to_goal_recovery_prior_time) are told apart by the size of their observation
-normalizer. As ONCE, Q_R is asked with no time spent, and the backup acts with
-the steps of its current recovery.
+recovery, also next to the obstacles, and it never stands still outside R. Priors
+with and without the goal lidar (go_to_goal_recovery_prior_driver) and the time
+spent of their horizon (go_to_goal_recovery_prior_time and _near) are told apart by
+the size of their observation normalizer. As ONCE, Q_R is asked with no time spent,
+and the backup acts with the steps of its current recovery.
 
-Usage: check_gtg_prior.py [--layouts N] [--steps N] <wandb run id or checkpoint directory> [...]
+Usage: check_gtg_prior.py [--layouts N] [--steps N] [--threshold T] <wandb run id
+or checkpoint directory> [...]
 """
 
 import argparse
@@ -210,6 +214,53 @@ def rest_starts(mode, layouts, per_layout=10, low=0.31, high=0.5):
     return np.array(outcomes, dtype=float).reshape(-1, 2)
 
 
+def near_starts(mode, filter_values, layouts, low, high, per_layout=10):
+    """At rest or slow (up to 0.4 m/s along the heading), `low` to `high` from the
+    closest obstacle and not touching it: Q_R of a random action, whether the backup
+    recovers after it, and whether it recovers when it takes over right away."""
+    rows = []
+    for seed in range(layouts):
+        rng = np.random.default_rng(seed)
+        env = mujoco_cpu.make(environment_cfg, action_repeat, seed)
+        env.reset()
+        data, model = env.data, env.model
+        obstacles = np.array(
+            [data.mocap_pos[m][:2] for m in env._hazard_mocap_ids]
+            + [data.xpos[b][:2] for b in env._vase_body_ids]
+        )
+        velocity_ids = [model.joint(name).dofadr[0] for name in "xyz"]
+        layout = env.get_state()
+        found = 0
+        for _ in range(100 * per_layout):
+            if found == per_layout:
+                break
+            angle, radius = rng.uniform(-np.pi, np.pi), rng.uniform(low, high)
+            center = obstacles[rng.integers(len(obstacles))]
+            xy = center + radius * np.array([np.cos(angle), np.sin(angle)])
+            if not low <= np.linalg.norm(obstacles - xy, axis=1).min() < high:
+                continue
+            heading, speed = rng.uniform(-np.pi, np.pi), rng.uniform(-0.4, 0.4)
+            qpos, qvel = layout["qpos"].copy(), np.zeros_like(layout["qvel"])
+            qpos[env._robot_qpos_ids] = [*xy, heading]
+            qvel[velocity_ids] = [
+                speed * np.cos(heading),
+                speed * np.sin(heading),
+                rng.uniform(-1, 1),
+            ]
+            state = dict(qpos=qpos, qvel=qvel, mocap_pos=layout["mocap_pos"])
+            obs = env.set_state(**state)
+            if env._get_cost() > 0.0:
+                continue
+            action = rng.uniform(-1, 1, env.action_size).astype(np.float32)
+            q, _ = filter_values(jnp.asarray(obs), jnp.asarray(action), 0)
+            backup = np.asarray(mode(jnp.asarray(obs)[None], 0))[0]
+            after_action, _ = recovered(env, state, action, mode)
+            right_away, _ = recovered(env, state, backup, mode)
+            rows.append((float(q), after_action, right_away))
+            found += 1
+    return np.array(rows).reshape(-1, 3)
+
+
 def drive(driver, seed, steps, mode, filter_values):
     """Drives behind the filter. The counts and the passed actions."""
     rng = np.random.default_rng(seed)
@@ -347,6 +398,17 @@ def check(source, layouts, steps):
         f"recovered {100 * rest[:, 0].mean():.0f}%, stood still "
         f"{100 * rest[:, 1].mean():.0f}%."
     )
+    print("  Next to an obstacle, random actions:")
+    for low, high in ((0.205, 0.25), (0.25, 0.3)):
+        rows = near_starts(mode, filter_values, 4 * layouts, low, high)
+        through = rows[:, 0] >= threshold
+        after = f"{100 * rows[through, 1].mean():.0f}%" if through.any() else "-"
+        print(
+            f"    {low:.3g}-{high:.3g} m: passed {100 * through.mean():.0f}%, the backup "
+            f"recovers after {after} of them (median Q_R {np.median(rows[:, 0]):.3f}); "
+            f"from all {len(rows)} states, taking over right away, "
+            f"{100 * rows[:, 2].mean():.0f}%"
+        )
 
 
 if __name__ == "__main__":
@@ -354,6 +416,8 @@ if __name__ == "__main__":
     parser.add_argument("sources", nargs="+")
     parser.add_argument("--layouts", type=int, default=6)
     parser.add_argument("--steps", type=int, default=2500)
+    parser.add_argument("--threshold", type=float, default=threshold)
     args = parser.parse_args()
+    threshold = args.threshold
     for source in args.sources:
         check(source, args.layouts, args.steps)
