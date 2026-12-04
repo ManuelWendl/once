@@ -133,14 +133,17 @@ class _AsyncActor:
         seed,
         num_params,
         record_state=False,
+        target=run_actor,
     ):
+        """`target` is the entry point of the actor process, with the arguments of
+        `run_actor`; another one runs e.g. the actor of Leave No Trace."""
         ctx = multiprocessing.get_context("spawn")
         self._single_threaded = agent_cfg["actor_single_threaded"]
         self._shared_params = SharedParams(num_params)
         self._transitions_queue = ctx.Queue()
         self._stop_event = ctx.Event()
         self._process = ctx.Process(
-            target=run_actor,
+            target=target,
             args=(
                 environment_cfg,
                 agent_cfg,

@@ -254,23 +254,26 @@ def actor_loop(
     transitions_sink: Any,
     should_stop: Callable[[], bool],
     record_state: bool = False,
+    actor: Optional[Actor] = None,
 ) -> None:
     """Runs the policy on the system, once it has its first parameters, until told to
-    stop. Never waits for the learner."""
+    stop. Never waits for the learner. `actor` replaces the actor of ONCE, e.g. the
+    one of Leave No Trace."""
     params = None
     while params is None:
         if should_stop():
             return
         params = params_source.read()
-    actor = Actor(
-        env,
-        policy_step,
-        agent_cfg["chunk_size"],
-        seed,
-        record_state,
-        agent_cfg.get("recovery_hold", 1),
-        recovery_time_horizon(agent_cfg),
-    )
+    if actor is None:
+        actor = Actor(
+            env,
+            policy_step,
+            agent_cfg["chunk_size"],
+            seed,
+            record_state,
+            agent_cfg.get("recovery_hold", 1),
+            recovery_time_horizon(agent_cfg),
+        )
     actor.set_params(jnp.asarray(params))
     actor.warmup()
     # Signal the learner that the actor is ready.

@@ -10,7 +10,7 @@ from brax.training.agents.sac import checkpoint
 from omegaconf import OmegaConf, open_dict
 
 from ss2r import benchmark_suites
-from ss2r.algorithms import once, sac
+from ss2r.algorithms import lnt, once, sac
 from ss2r.common.logging import TrainingLogger
 from ss2r.common.wandb import get_state_path, get_wandb_checkpoint
 
@@ -138,7 +138,9 @@ def main(cfg):
     with jax.disable_jit(not cfg.jit):
         prior_params, prior_steps = get_recovery_prior(cfg, prior_cfg, logger)
         _LOG.info("Starting online training.")
-        train_fn = once.get_train_fn(
+        # Leave No Trace (+baseline=lnt) is configured as ONCE, with agent.lnt.
+        algorithm = lnt if cfg.agent.get("lnt") is not None else once
+        train_fn = algorithm.get_train_fn(
             cfg,
             prior_cfg,
             checkpoint_path=get_state_path() if cfg.training.store_checkpoint else None,

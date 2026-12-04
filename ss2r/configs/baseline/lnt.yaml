@@ -1,0 +1,44 @@
+# @package _global_
+# Leave No Trace (Eysenbach et al. 2018, Learning to Reset for Safe and Autonomous
+# Reinforcement Learning; ss2r/algorithms/lnt): a reset agent learned online, with an
+# ensemble of reset Q-functions, aborts the forward agent early, and forward and reset
+# episodes take turns. The forward agent is plain MBPO (+baseline=mbpo). Add after the
+# experiment, e.g. +experiment=go_to_goal_once +baseline=lnt. As for plain MBPO, the
+# prior only gives the statistics of the normalizer (init_normalizer_from_prior), and
+# without prior.wandb_id or prior.checkpoint_path the run trains one first. The reset
+# rewards are in ss2r/algorithms/lnt/reset_reward.py.
+defaults:
+  - mbpo
+  - _self_
+
+agent:
+  lnt:
+    # Early abort: the forward action is only executed if the ensemble's
+    # Q_reset(s, a), aggregated, is at least q_min. 10 in the paper, with rewards in
+    # [0, 1] and discounting 0.99 (Q_reset in [0, 100)).
+    q_min: 10.0
+    # min (pessimistic, the paper's default), mean (realistic) or max (optimistic).
+    aggregation: min
+    ensemble_size: 20
+    # Environment steps of a forward and of a reset episode (max_steps_per_episode,
+    # which the paper does not give): an episode of dm_control and of Safety Gym.
+    episode_length: 1000
+    # N: a hard reset after this many reset episodes in a row that end outside of
+    # S_reset, the states with a reset reward above reset_set_threshold.
+    reset_attempts: 1
+    reset_set_threshold: 0.7
+    # The reset agent: DDPG with the networks of the paper and the hyperparameters of
+    # DDPG (Lillicrap et al. 2015), which the paper does not give.
+    discounting: 0.99
+    hidden_layer_sizes: [400, 300]
+    activation: tanh
+    actor_learning_rate: 1e-4
+    critic_learning_rate: 1e-3
+    critic_weight_decay: 1e-2
+    tau: 0.001
+    batch_size: 64
+    # Updates of the reset agent per learner step, as critic_grad_updates_per_step.
+    grad_updates_per_step: 16
+    # Ornstein-Uhlenbeck exploration noise on the reset agent's actions.
+    ou_theta: 0.15
+    ou_sigma: 0.2

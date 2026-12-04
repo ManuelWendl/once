@@ -41,7 +41,8 @@ environment:
 
 agent:
   # Baselines: +baseline=mbpo (plain MBPO, SOMBRL: no filter), +baseline=imagine
-  # (plain MBPO, an imagined violation ends the model rollout with a large penalty).
+  # (plain MBPO, an imagined violation ends the model rollout with a large penalty),
+  # +baseline=lnt (Leave No Trace: a reset agent learned online aborts plain MBPO).
   discounting: 0.95
   num_critic_updates_per_actor_update: 1
   optimism: 0.05
